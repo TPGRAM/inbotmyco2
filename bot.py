@@ -1,11 +1,10 @@
 import os
 import yt_dlp
-import asyncio
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     ApplicationBuilder,
-    MessageHandler,
     CommandHandler,
+    MessageHandler,
     filters,
     ContextTypes
 )
@@ -13,114 +12,72 @@ from telegram.ext import (
 TOKEN = "8560564631:AAFFJzIn26ASF7VZkIqmzWq461VqYH_7NX8"
 CHANNEL = "@K1KKK5"
 
-users = set()
-queue = asyncio.Queue()
+DOWNLOAD_PATH = "downloads"
+os.makedirs(DOWNLOAD_PATH, exist_ok=True)
 
-# زر القناة
-def button():
+# 🔘 زر القناة
+def channel_button():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📢 قناة البوت", url=f"https://t.me/{CHANNEL[1:]}")]
     ])
 
-# تحقق اشتراك
-async def check_sub(update, context):
-    user_id = update.effective_user.id
-    member = await context.bot.get_chat_member(CHANNEL, user_id)
-    return member.status not in ["left", "kicked"]
-
-# start
+# /start
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    users.add(update.effective_user.id)
+    await update.message.reply_text("✅ البوت شغال، ارسل رابط تيك توك أو انستغرام")
 
-    if not await check_sub(update, context):
-        await update.message.reply_text("❌ اشترك بالقناة أولاً", reply_markup=button())
+# تحميل
+async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text
+
+    urls = [u for u in text.split() if "tiktok.com" in u or "instagram.com" in u][:100]
+
+    if not urls:
+        await update.message.reply_text("❌ ارسل رابط صحيح")
         return
 
-    await update.message.reply_text("✅ ارسل رابط")
+    for url in urls:
+        msg = await update.message.reply_text("⏳ جاري التحميل...")
 
-# تحميل فعلي
-async def download_video(url, update, context):
-    msg = await update.message.reply_text("⏳ جاري التحميل...")
-
-    for attempt in range(2):  # retry
         try:
             ydl_opts = {
+                'outtmpl': f'{DOWNLOAD_PATH}/%(id)s.%(ext)s',
                 'format': 'best[ext=mp4]/best',
-                'outtmpl': 'video.%(ext)s',
-                'quiet': True
+                'quiet': True,
+                'noplaylist': True,
+                'retries': 3,
+                'concurrent_fragment_downloads': 5
             }
 
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
+                info = ydl.extract_info(url, download=True)
+                file_path = ydl.prepare_filename(info)
 
             await msg.delete()
 
             await update.message.reply_video(
-                video=open("video.mp4", "rb"),
-                reply_markup=button(),
+                video=open(file_path, 'rb'),
+                reply_markup=channel_button(),
                 reply_to_message_id=update.message.message_id
             )
 
-            os.remove("video.mp4")
-            return
+            os.remove(file_path)
 
         except:
-            if attempt == 1:
+            try:
                 await msg.delete()
-                await update.message.reply_text("❌ فشل التحميل", reply_to_message_id=update.message.message_id)
+            except:
+                pass
 
-# worker
-async def worker(app):
-    while True:
-        url, update, context = await queue.get()
-        await download_video(url, update, context)
-        queue.task_done()
+            await update.message.reply_text(
+                "❌ حدث خطأ في التحميل",
+                reply_to_message_id=update.message.message_id
+            )
 
-# استقبال
-async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await check_sub(update, context):
-        await update.message.reply_text("❌ اشترك بالقناة", reply_markup=button())
-        return
-
-    urls = [u for u in update.message.text.split() if "tiktok.com" in u or "instagram.com" in u][:100]
-
-    for url in urls:
-        await queue.put((url, update, context))
-
-    await update.message.reply_text(f"📥 تم إضافة {len(urls)} إلى الطابور")
-
-# ادمن
-ADMIN_ID = 8341714796
-
-async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        return
-    await update.message.reply_text(f"👥 المستخدمين: {len(users)}")
-
-async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        return
-
-    text = " ".join(context.args)
-    for u in users:
-        try:
-            await context.bot.send_message(u, text)
-        except:
-            pass
-
-# تشغيل
+# تشغيل البوت
 app = ApplicationBuilder().token(TOKEN).build()
 
 app.add_handler(CommandHandler("start", start))
-app.add_handler(CommandHandler("stats", stats))
-app.add_handler(CommandHandler("broadcast", broadcast))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle))
 
-# تشغيل workers (2 فقط حتى ما يضغط)
-async def run():
-    for _ in range(2):
-        asyncio.create_task(worker(app))
-
-    await app.run_polling()
-
-asyncio.run(run())
+print("🤖 البوت شغال")
+app.run_polling()
